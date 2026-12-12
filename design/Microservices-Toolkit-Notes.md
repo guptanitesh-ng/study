@@ -4,7 +4,7 @@ Reviewed: November 20, 2026. Source: personal notes from Microservices.pdf (stud
 
 **Context that shapes this file:** this is a reference toolkit, not a narrative — it's meant to get pulled open mid-interview during a system-design deep-dive, so headings are deliberately scannable and self-contained. Organized by **concern** (decomposition, communication, resilience, scalability, data, deployment, observability, testing), not by source PDF. For the "should we even use microservices" architecture-style decision, see [Architecture-Notes.md](Architecture-Notes.md); for the reusable design patterns referenced throughout (Strategy, Saga-adjacent patterns, idempotency), see [Design-Patterns-Principles-Notes.md](Design-Patterns-Principles-Notes.md); for caching strategy mechanics, see [Caching-Notes.md](../data/Caching-Notes.md).
 
-Related: [Architecture-Notes.md](Architecture-Notes.md), [Design-Patterns-Principles-Notes.md](Design-Patterns-Principles-Notes.md), [Caching-Notes.md](../data/Caching-Notes.md), [Message-Middleware-Notes.md](../cloud/Message-Middleware-Notes.md).
+Related: [Architecture-Notes.md](Architecture-Notes.md), [Design-Patterns-Principles-Notes.md](Design-Patterns-Principles-Notes.md), [Caching-Notes.md](../data/Caching-Notes.md), [Message-Middleware-Notes.md](Message-Middleware-Notes.md).
 
 ## 1. Service Decomposition & Boundaries
 

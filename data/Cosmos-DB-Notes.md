@@ -71,7 +71,7 @@ The **change feed** is a persistent, ordered (per logical partition) log of inse
 - **Event-driven integration** — trigger downstream processing (notifications, search-index sync, audit trail) without polling or dual-writing from application code.
 - **Azure Functions Cosmos DB trigger** is the most common consumption pattern — a function fires per batch of changes per partition, with checkpointing (lease container) tracking progress so a restart resumes rather than reprocesses from the start.
 
-This is conceptually the same "events as integration, not direct coupling" idea from your [messaging notes](../cloud/Message-Middleware-Notes.md) — change feed is Cosmos acting as both the system of record *and* the event source, instead of needing an outbox pattern to a separate broker.
+This is conceptually the same "events as integration, not direct coupling" idea from your [messaging notes](../design/Message-Middleware-Notes.md) — change feed is Cosmos acting as both the system of record *and* the event source, instead of needing an outbox pattern to a separate broker.
 
 ## 6. Cosmos vs. Elasticsearch vs. relational — when each actually fits
 

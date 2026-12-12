@@ -26,7 +26,7 @@ Walk one catalog request from browsing to checkout. Read just the **bold prompt*
 ### Storage, messaging, correctness and recovery
 
 - **“Sellers usually query their own listings.”** Partitioning by seller keeps those queries together. If one giant seller saturates a partition, split that seller across buckets; writes spread out, but listing all their products now reads multiple buckets. [Partition-key decisions, §2](../data/Cosmos-DB-Notes.md)
-- **“Search was down overnight.”** A durable MQ subscription can catch up on pending updates; that alone doesn't require Kafka. Change the requirement to *reprocess last week's already-acknowledged updates after an indexing bug*, and a retained log with an independent replay cursor is a better fit. Retention costs storage, and the retained events must contain enough data to rebuild. [Search rebuild after compaction](../cloud/Message-Middleware-Notes.md#2-can-we-rebuild-after-compaction-what-about-yesterdays-price)
+- **“Search was down overnight.”** A durable MQ subscription can catch up on pending updates; that alone doesn't require Kafka. Change the requirement to *reprocess last week's already-acknowledged updates after an indexing bug*, and a retained log with an independent replay cursor is a better fit. Retention costs storage, and the retained events must contain enough data to rebuild. [Search rebuild after compaction](Message-Middleware-Notes.md#2-can-we-rebuild-after-compaction-what-about-yesterdays-price)
 - **“Two shoppers both see the last item.”** An atomic DB update that decrements stock **only if stock is still positive** lets just one claim it; a cached availability check cannot. The inventory row becomes a contention point. If payment runs in another service, a local update can't make both steps atomic: reserve the item, then confirm or release it when payment resolves. [Cross-service consistency, §5](Microservices-Toolkit-Notes.md#5-data--consistency-across-services)
 - **“Checkout timed out after sending the payment request.”** A timeout means *outcome unknown*, not *payment failed*. Retry a transient failure within a deadline using the **same idempotency key** if the provider honors it. Without deduplication, look up or reconcile the original payment rather than risk a second charge. A circuit breaker limits calls during a sustained outage; it can't tell you whether the first charge succeeded. [Resilience patterns, §3](Microservices-Toolkit-Notes.md#3-resilience-patterns)
 
@@ -73,7 +73,9 @@ graph TD
 | Back-of-envelope capacity estimation | System-Design | § 3 |
 | URL shortener, rate limiter, chat system, news feed worked examples | System-Design | § 5 |
 | Caching strategy mechanics (cache-aside, write-through, eviction) | [Caching-Notes.md](../data/Caching-Notes.md) | whole file |
-| Message broker specifics (Kafka vs. RabbitMQ) | [Message-Middleware-Notes.md](../cloud/Message-Middleware-Notes.md) | whole file |
+| Who picks the healthy replica: the load balancer, gateway or Kubernetes Service? | [Cloud Fundamentals](Cloud-Fundamentals-Notes.md) | Application Gateway and AKS ingress examples |
+| Where should login state live, and what happens to a token after logout? | [Application Security](Security-Notes.md#9-focused-study-plan-security-decisions-and-defenses) | § 9 scenarios; [Spring Security](../spring/Spring-Security-Notes.md) for implementation |
+| Message broker specifics (Kafka vs. RabbitMQ) | [Message-Middleware-Notes.md](Message-Middleware-Notes.md) | whole file |
 | Search/relevance ranking at scale | [Elasticsearch-Notes.md](../data/Elasticsearch-Notes.md) | whole file |
 | NoSQL partition-key design, consistency tuning | [Cosmos-DB-Notes.md](../data/Cosmos-DB-Notes.md) | whole file |
 
