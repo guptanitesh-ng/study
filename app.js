@@ -3,6 +3,11 @@
 
   const STORAGE_PREFIX = "study-notes:v1:";
   const LAST_NOTE_KEY = `${STORAGE_PREFIX}last-note`;
+  const previousPaths = new Map([
+    ["design/Cloud-Fundamentals-Notes.md", "cloud/Cloud-Fundamentals-Notes.md"],
+    ["design/Message-Middleware-Notes.md", "cloud/Message-Middleware-Notes.md"],
+    ["design/Security-Notes.md", "security/Security-Notes.md"],
+  ]);
   const elements = {
     reader: document.querySelector("#reader"),
     document: document.querySelector("#document"),
@@ -33,7 +38,11 @@
   let restoring = false;
 
   function storageKey(path) {
-    return `${STORAGE_PREFIX}position:${path}`;
+    return `${STORAGE_PREFIX}position:${previousPaths.get(path) ?? path}`;
+  }
+
+  function noteIndexForPath(path) {
+    return notes.findIndex(note => note.path === path || previousPaths.get(note.path) === path);
   }
 
   function slugify(value) {
@@ -357,7 +366,7 @@
       const queryPath = new URLSearchParams(location.search).get("note");
       const lastPath = localStorage.getItem(LAST_NOTE_KEY);
       const initialPath = queryPath || lastPath;
-      const initialIndex = Math.max(0, notes.findIndex(note => note.path === initialPath));
+      const initialIndex = Math.max(0, noteIndexForPath(initialPath));
       await openNote(initialIndex, false);
     } catch (error) {
       elements.loading.hidden = true;
@@ -380,7 +389,7 @@
   window.addEventListener("beforeunload", savePosition);
   window.addEventListener("popstate", () => {
     const path = new URLSearchParams(location.search).get("note");
-    const index = notes.findIndex(note => note.path === path);
+    const index = noteIndexForPath(path);
     openNote(index >= 0 ? index : 0, false, decodeURIComponent(location.hash.slice(1)));
   });
   window.addEventListener("online", () => {

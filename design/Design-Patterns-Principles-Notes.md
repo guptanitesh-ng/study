@@ -53,21 +53,107 @@ Interviewers sometimes ask for "10 design principles" expecting SOLID (5) plus f
 **C4 model** — four zoom levels for describing a system, used top-down:
 1. **Context** — the system as one box, plus the users/external systems it talks to.
 2. **Container** — the deployable units inside it (web app, API, DB, message broker) and how they talk to each other.
-3. **Component** — the major structural building blocks inside one container (controllers, services, repositories).
+3. **Component** — the parts inside one container and their responsibilities. Inside a search indexer these might be a price-change listener, an index updater and an Elasticsearch adapter. Show boundaries that exist in the code, not a feature list or a mandatory controller/service/repository stack.
 4. **Code** — class diagrams — C4 explicitly says most teams shouldn't bother maintaining this level by hand; let IDEs generate it on demand.
 
 **4+1 view model** — five views of one architecture, used when a single diagram can't communicate concerns to different audiences:
-- **Logical view** — the functional decomposition (what Component view in C4 roughly covers).
+- **Logical view** — the abstractions and responsibilities that deliver the required functionality; unlike a C4 component diagram, it need not stay inside one container.
 - **Process view** — concurrency, runtime processes, threads.
 - **Development view** — module/package organization from a developer's/build's point of view.
-- **Physical view** — deployment topology (maps to C4 Container, with infra detail).
+- **Physical view** — deployment topology: which runtime instances run on which infrastructure (closer to a C4 deployment diagram than a container diagram).
 - **Scenarios (+1)** — concrete use cases that validate the other four views are consistent with each other; this is the view that catches "looks right on paper but doesn't actually support the real workflow."
 
 **When to choose which:** C4 is faster to produce and far easier to keep current for most teams — it's the default for day-to-day architecture communication. Reach for 4+1 when you specifically need to show **concurrency/process concerns** (Process view) or justify an architecture against named use cases (the Scenarios view) — e.g., a regulator or an architecture review board asking "walk me through how this design handles the peak-order-day scenario."
 
 A related artifact: a **Software Requirements Specification (SRS)** is the precursor document — the *what/why* (functional + non-functional requirements) that a Software Architecture Document (using C4 or 4+1) then answers with a *how*.
 
-**Interview follow-up:** *"Your team already has a C4 diagram — why would you still produce a 4+1 view for a project?"* → Because C4 doesn't have a dedicated lens for runtime concurrency or for validating the design against specific end-to-end scenarios; if the project has non-trivial threading/process concerns, or the architecture needs sign-off against named use cases, 4+1's Process and Scenarios views say something C4 structurally can't.
+**Interview follow-up:** *"Your team already has a C4 diagram — why add another view?"* A container diagram can show that the indexer uses Kafka, but not what happens if the indexer dies halfway through processing. Walk through that failure rather than redrawing every container. A 4+1 scenario or a supplementary C4 dynamic diagram can show the interaction.
+
+### Worked example: one price change in five views
+
+A seller changes product 42's price to ₹120. Buyers should eventually see ₹120 in Search, even if an indexer restarts. These are **different questions about the same design**, not five levels of detail.
+
+**1. Logical — who owns the price?**
+
+```mermaid
+flowchart LR
+    Catalog["Catalog: authoritative price"] -->|Price changed| Indexer["Indexer: builds search documents"]
+    Indexer -->|Updates| Index["Search index: derived copy"]
+    Search["Search API"] -->|Reads| Index
+```
+
+If Catalog says ₹120 and Search still says ₹100, Catalog wins. Fix or rebuild the derived copy; don't copy the stale search price back into Catalog.
+
+**2. Process — what can run concurrently?**
+
+```mermaid
+flowchart LR
+    P[Catalog publisher] --> K[Kafka: price changes]
+    K -->|Partition 0| A[Indexer worker A]
+    K -->|Partition 1| B[Indexer worker B]
+    A --> E[Elasticsearch]
+    B --> E
+```
+
+The workers share a consumer group. With product ID as the key and stable partitioning, updates for product 42 go to one partition while the other worker handles different products. Catalog doesn't wait for indexing. Each worker waits for its write to succeed before committing its offset, so a slow index shows up as consumer lag.
+
+**3. Development — where would a developer make a change?**
+
+```text
+product-search/
+  contracts/     ProductPriceChanged schema, shared by publisher and listener
+  catalog-app/   PriceService, ProductChangePublisher
+  indexer-app/   PriceChangeListener, IndexUpdater, SearchDocumentMapper
+  search-api/    ProductSearchController
+```
+
+A search-only display field belongs in the search mapping; changing the meaning of the published price affects the shared contract. Two running workers do **not** mean two modules: both run the same `indexer-app` build.
+
+**4. Physical — what survives the loss of a node?**
+
+```mermaid
+flowchart LR
+    subgraph AKS[AKS cluster]
+        subgraph N1[Node 1]
+            C[Catalog pod]
+            A[Indexer pod A]
+        end
+        subgraph N2[Node 2]
+            B[Indexer pod B]
+            Q[Search API pod]
+        end
+    end
+    C --> K[Managed Kafka cluster]
+    K --> A
+    K --> B
+    A --> E[Elasticsearch cluster]
+    B --> E
+    Q --> E
+```
+
+If Node 1 fails, worker B can take over A's partition. The process view showed two workers, but not whether **both could disappear together**. If surviving a node loss is a requirement, enforce separate-node placement rather than relying on the scheduler to happen to place them this way.
+
+**+1. Scenario — can a buyer still get the right price after a crash?**
+
+```mermaid
+sequenceDiagram
+    participant K as Kafka
+    participant A as Worker A
+    participant E as Elasticsearch
+    participant B as Worker B
+    A->>K: Poll partition 0
+    K-->>A: Offset 41, product 42, price 120, version 7
+    A->>E: Write product 42 at version 7
+    E-->>A: Write succeeded
+    Note over A: Node fails before A commits next offset 42
+    B->>K: Poll partition 0 after reassignment
+    K-->>B: Offset 41 again
+    B->>E: Apply version 7 only if newer than stored version
+    E-->>B: Already applied, no update needed
+    B->>K: Commit next offset 42
+```
+
+**What the walkthrough catches:** another pod restores processing, but does not by itself make replay safe. The indexer needs a stable document ID and a version check on the write: a retry must neither create a second product nor overwrite a newer price. That's a concrete requirement to implement in `indexer-app` and test by crashing a worker between the write and the commit.
 
 ## 4. Creational patterns
 
@@ -124,8 +210,8 @@ A related artifact: a **Software Requirements Specification (SRS)** is the precu
 **Problem it solves:** a single schema optimized for writes (normalized, fast consistent writes) is usually bad for reads (requires many joins), and vice versa (a denormalized read-optimized schema is expensive/error-prone to keep consistent on write).
 
 **Reach for it when** (the notes frame this as a checklist — CQRS earns its complexity when *several* of these are true at once, not just one):
-- Read and write load differ significantly and need to scale independently.
-- Availability matters more than strict consistency, and eventual consistency is acceptable.
+- ***Read and write load differ significantly and need to scale independently.***
+- ***Availability matters more than strict consistency, and eventual consistency is acceptable.***
 - The domain is genuinely complex (DDD-modeled) — plain CRUD doesn't fit the business logic.
 - You're already doing (or heading toward) event sourcing.
 

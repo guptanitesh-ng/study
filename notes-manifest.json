@@ -2,19 +2,19 @@
   "version": 1,
   "notes": [
     {
-      "path": "security/Security-Notes.md",
+      "path": "design/Security-Notes.md",
       "title": "Application Security: Practical Notes",
       "bytes": 129395
     },
     {
       "path": "design/Architecture-Notes.md",
       "title": "Architecture Notes",
-      "bytes": 21179
+      "bytes": 21161
     },
     {
       "path": "data/Cosmos-DB-Notes.md",
       "title": "Azure Cosmos DB Notes",
-      "bytes": 12175
+      "bytes": 12176
     },
     {
       "path": "data/Caching-Notes.md",
@@ -22,7 +22,7 @@
       "bytes": 26395
     },
     {
-      "path": "cloud/Cloud-Fundamentals-Notes.md",
+      "path": "design/Cloud-Fundamentals-Notes.md",
       "title": "Cloud Fundamentals, Containers and CI/CD Notes",
       "bytes": 46133
     },
@@ -34,7 +34,7 @@
     {
       "path": "design/Design-Patterns-Principles-Notes.md",
       "title": "Design Patterns & Principles Notes",
-      "bytes": 31995
+      "bytes": 35938
     },
     {
       "path": "dsa/DSA-Practice-Log.md",
@@ -77,14 +77,14 @@
       "bytes": 5035
     },
     {
-      "path": "cloud/Message-Middleware-Notes.md",
+      "path": "design/Message-Middleware-Notes.md",
       "title": "Message Middleware: JMS, MDBs and the Kafka Gap",
-      "bytes": 30551
+      "bytes": 59614
     },
     {
       "path": "design/Microservices-Toolkit-Notes.md",
       "title": "Microservices Toolkit Notes",
-      "bytes": 67779
+      "bytes": 67770
     },
     {
       "path": "ai-architecture/RAG-Chunking-Notes.md",
@@ -114,7 +114,7 @@
     {
       "path": "spring/Spring-Security-Notes.md",
       "title": "Spring Security Notes",
-      "bytes": 22864
+      "bytes": 22840
     },
     {
       "path": "data/SQL-Notes.md",
@@ -124,7 +124,7 @@
     {
       "path": "design/System-Design-Notes.md",
       "title": "System Design Notes",
-      "bytes": 15579
+      "bytes": 15570
     },
     {
       "path": "design/System-Design-Practice-Log.md",
@@ -134,7 +134,7 @@
     {
       "path": "design/System-Design-Index.md",
       "title": "System Design Prep: Navigation Index",
-      "bytes": 5017
+      "bytes": 10174
     },
     {
       "path": "spring/Testing-Practices-Notes.md",

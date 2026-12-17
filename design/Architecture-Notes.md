@@ -4,7 +4,7 @@ Reviewed: November 20, 2026. Source: personal notes from Design Nuggets.pdf and 
 
 **Context that shapes this file:** this is the HLD decision layer — the questions you answer *before* picking which micro-level patterns from [Design-Patterns-Principles-Notes.md](Design-Patterns-Principles-Notes.md) to apply inside any one service. The goal in an interview is rarely "name the theorem" — it's "given this scenario, which trade-off do you accept, and why." Each section below is built around a trade-off table or a scenario, not a definition.
 
-Related: [Design-Patterns-Principles-Notes.md](Design-Patterns-Principles-Notes.md) (micro-level patterns once you've picked a style), [Microservices-Toolkit-Notes.md](Microservices-Toolkit-Notes.md) (deep-dive once microservices is the chosen style), [Caching-Notes.md](../data/Caching-Notes.md) (caching strategy detail), [Message-Middleware-Notes.md](../cloud/Message-Middleware-Notes.md) (broker mechanics).
+Related: [Design-Patterns-Principles-Notes.md](Design-Patterns-Principles-Notes.md) (micro-level patterns once you've picked a style), [Microservices-Toolkit-Notes.md](Microservices-Toolkit-Notes.md) (deep-dive once microservices is the chosen style), [Caching-Notes.md](../data/Caching-Notes.md) (caching strategy detail), [Message-Middleware-Notes.md](Message-Middleware-Notes.md) (broker mechanics).
 
 > **For microservices-specific deep-dive patterns (resilience, scalability, decomposition, implementation concerns), see [Microservices-Toolkit-Notes.md](Microservices-Toolkit-Notes.md) — this file deliberately does not duplicate that content.**
 
@@ -92,7 +92,7 @@ A modular monolith is a single deployable process, internally split into modules
 | **Topic/Event Bus** | Publish-subscribe delivery — one message, delivered to every subscriber independently |
 | **Message Broker** | The infrastructure component (RabbitMQ, Kafka, SQS) that physically routes messages between producers and consumers, providing durability/ordering/retry |
 
-For broker-specific mechanics (exchanges, delivery guarantees, dead-letter queues), see [Message-Middleware-Notes.md](../cloud/Message-Middleware-Notes.md) — not duplicated here.
+For broker-specific mechanics (exchanges, delivery guarantees, dead-letter queues), see [Message-Middleware-Notes.md](Message-Middleware-Notes.md) — not duplicated here.
 
 **Interview follow-up:** *"Why model something as an event instead of a command, if a direct synchronous call would be simpler to reason about?"* → Because an event decouples the producer from needing to know who cares, or how many parties care, or whether they care *yet* (a consumer added six months later can subscribe to historical event types without the producer changing at all). The cost is you give up the simplicity of "I called it, I know it happened" — you now need idempotent consumers, you need to reason about delivery ordering/duplication (see [Design-Patterns-Principles-Notes.md § 9](Design-Patterns-Principles-Notes.md#9-event-ordering--idempotency-idempotent-receiver-pattern)), and debugging "why didn't X happen" means tracing through a broker instead of a call stack.
 
