@@ -4,12 +4,12 @@
     {
       "path": "security/Security-Notes.md",
       "title": "Application Security: Practical Notes",
-      "bytes": 128946
+      "bytes": 129395
     },
     {
       "path": "design/Architecture-Notes.md",
       "title": "Architecture Notes",
-      "bytes": 20674
+      "bytes": 21179
     },
     {
       "path": "data/Cosmos-DB-Notes.md",
@@ -19,67 +19,77 @@
     {
       "path": "data/Caching-Notes.md",
       "title": "Caching and Redis Notes",
-      "bytes": 13526
+      "bytes": 26395
     },
     {
       "path": "cloud/Cloud-Fundamentals-Notes.md",
       "title": "Cloud Fundamentals, Containers and CI/CD Notes",
-      "bytes": 28830
+      "bytes": 46133
     },
     {
       "path": "java/Java-Core-Notes.md",
       "title": "Core Java: Practical Notes through Java 21",
-      "bytes": 110203
+      "bytes": 111694
     },
     {
       "path": "design/Design-Patterns-Principles-Notes.md",
       "title": "Design Patterns & Principles Notes",
-      "bytes": 28540
+      "bytes": 31995
     },
     {
       "path": "dsa/DSA-Practice-Log.md",
       "title": "DSA Practice Log",
-      "bytes": 4840
+      "bytes": 5597
     },
     {
       "path": "data/Elasticsearch-Notes.md",
       "title": "Elasticsearch: Core Concepts, Mapping, Search Internals, and Tuning",
-      "bytes": 17615
+      "bytes": 39891
     },
     {
       "path": "java/Java-8-Lambdas-Streams-Optional.md",
       "title": "Java 8: Lambdas, Streams, Optional and Date/Time",
-      "bytes": 22156
+      "bytes": 25284
     },
     {
       "path": "java/Java-Collections-DataStructures.md",
       "title": "Java Collections and Data Structures",
-      "bytes": 32194
+      "bytes": 34527
     },
     {
       "path": "java/Java-Multithreading-Concurrency.md",
       "title": "Java Multithreading Concurrency",
-      "bytes": 95863
+      "bytes": 98761
     },
     {
       "path": "java/Java-Exceptions-Generics-IO-Serialization.md",
       "title": "Java: Exceptions, Generics, I/O, Serialization and Garbage Collection",
-      "bytes": 75354
+      "bytes": 78463
     },
     {
       "path": "data/JPA-ORM-Core-Notes.md",
       "title": "JPA and ORM Core Notes",
-      "bytes": 47971
+      "bytes": 48061
+    },
+    {
+      "path": "dsa/Legacy-Algorithms-Reference.md",
+      "title": "Legacy Algorithms Reference",
+      "bytes": 5035
     },
     {
       "path": "cloud/Message-Middleware-Notes.md",
       "title": "Message Middleware: JMS, MDBs and the Kafka Gap",
-      "bytes": 16911
+      "bytes": 30551
     },
     {
       "path": "design/Microservices-Toolkit-Notes.md",
       "title": "Microservices Toolkit Notes",
-      "bytes": 41636
+      "bytes": 67779
+    },
+    {
+      "path": "ai-architecture/RAG-Chunking-Notes.md",
+      "title": "RAG: Practical Architecture and Interview Notes",
+      "bytes": 31031
     },
     {
       "path": "spring/Spring-Boot-Notes.md",
@@ -89,32 +99,32 @@
     {
       "path": "spring/Spring-Core-Notes.md",
       "title": "Spring Core Notes (refreshed for 2026)",
-      "bytes": 84456
+      "bytes": 85263
     },
     {
       "path": "spring/Spring-Data-Notes.md",
       "title": "Spring Data and Data Access Notes",
-      "bytes": 67044
+      "bytes": 67227
     },
     {
       "path": "spring/Spring-REST-MVC-Notes.md",
       "title": "Spring REST + MVC Notes",
-      "bytes": 63760
+      "bytes": 64687
     },
     {
       "path": "spring/Spring-Security-Notes.md",
       "title": "Spring Security Notes",
-      "bytes": 21980
+      "bytes": 22864
     },
     {
       "path": "data/SQL-Notes.md",
       "title": "SQL Notes",
-      "bytes": 22422
+      "bytes": 27424
     },
     {
       "path": "design/System-Design-Notes.md",
       "title": "System Design Notes",
-      "bytes": 15058
+      "bytes": 15579
     },
     {
       "path": "design/System-Design-Practice-Log.md",
@@ -124,7 +134,7 @@
     {
       "path": "design/System-Design-Index.md",
       "title": "System Design Prep: Navigation Index",
-      "bytes": 5018
+      "bytes": 5017
     },
     {
       "path": "spring/Testing-Practices-Notes.md",
