@@ -59,7 +59,7 @@
     {
       "path": "java/Java-Multithreading-Concurrency.md",
       "title": "Java Multithreading Concurrency",
-      "bytes": 97467
+      "bytes": 98761
     },
     {
       "path": "java/Java-Exceptions-Generics-IO-Serialization.md",
@@ -85,6 +85,11 @@
       "path": "design/Microservices-Toolkit-Notes.md",
       "title": "Microservices Toolkit Notes",
       "bytes": 67770
+    },
+    {
+      "path": "ai-architecture/RAG-Chunking-Notes.md",
+      "title": "RAG: Practical Architecture and Interview Notes",
+      "bytes": 31031
     },
     {
       "path": "spring/Spring-Boot-Notes.md",
