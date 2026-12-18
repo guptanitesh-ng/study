@@ -65,8 +65,10 @@ A single front-to-back pass through all 150 feels like progress, but by problem 
 
 | Date | Problem | Pattern | Difficulty | Solved cleanly? | Gap found (review next) | Next review date |
 |---|---|---|---|---|---|---|
-| | | | | | | |
-| | | | | | | |
+| 2026-12-10 | 26. Remove Duplicates from Sorted Array | Array / String (two pointers) | Easy | Yes | Own approach used lookahead (`nums[i] != nums[i+1]`, writes last occurrence of each run) — correct but needs an `i+1` bounds special case and doesn't extend to LC 80. Re-solve comparing against last written value (`nums[k-1]`; `nums[k-2]` for LC 80). O(n) time, O(1) space. | 2026-12-13 |
+| 2026-12-11 | 14. Longest Common Prefix | Array / String | Easy | After fixes | Own approach: horizontal scan (shrink running prefix against each string). Correct idea; first run failed on out-of-bounds reads and empty-string handling (inner loop must stop at `min(prefixLen, s.length())`; empty string collapses prefix to ""). Vertical scan stops sooner; all approaches O(S) worst case, O(1) space. | 2026-12-14 |
+| 2026-12-14 | 35. Search Insert Position | Binary Search | Easy | Yes (rewritten) | First version was correct but case-patched (special branches for 2-element windows). Rewrote as inclusive binary search (`start <= end`, `end = mid - 1`, `start = mid + 1`); return `start` because pointers cross (`start == end + 1`, first element > target). Use `start + (end - start) / 2`. Re-solve cold with lower-bound template (`hi = n`, `hi = mid`). O(log n) time, O(1) space. | 2026-12-17 |
+| 2026-12-15 | 112. Path Sum | Binary Tree General (DFS) | Easy | Yes | Correct recursive DFS with accumulated sum and leaf check (`left == null && right == null`). Verbose: `if/return true/return false`, helper with extra param, `Objects.isNull`. Simplify by passing `target - val` down and using `root == null` base case. Know iterative (stack of node+remaining) and LC 113/437 follow-ups. O(n) time, O(h) space. | 2026-12-18 |
 | | | | | | | |
 
 ## Recurring gaps to watch for (seed this from real reps, don't pre-fill)
