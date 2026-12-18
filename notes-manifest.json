@@ -32,6 +32,16 @@
       "bytes": 111694
     },
     {
+      "path": "ai-architecture/RAG-Freshness-Security-Notes.md",
+      "title": "Day 2: Keeping enterprise RAG current and secure",
+      "bytes": 12809
+    },
+    {
+      "path": "ai-architecture/RAG-Evaluation-Operations-Notes.md",
+      "title": "Day 3: Evaluating, operating, and extending enterprise RAG with tools",
+      "bytes": 22237
+    },
+    {
       "path": "design/Design-Patterns-Principles-Notes.md",
       "title": "Design Patterns & Principles Notes",
       "bytes": 35938
@@ -89,7 +99,7 @@
     {
       "path": "ai-architecture/RAG-Chunking-Notes.md",
       "title": "RAG: Practical Architecture and Interview Notes",
-      "bytes": 31031
+      "bytes": 31237
     },
     {
       "path": "spring/Spring-Boot-Notes.md",

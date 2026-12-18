@@ -2,6 +2,8 @@
 
 These notes build from chunking toward the complete enterprise RAG workflow. Examples are illustrative, not claims about a deployed system.
 
+**Continue with [Day 2: Keeping enterprise RAG current and secure](RAG-Freshness-Security-Notes.md)** for policy updates, deletion by document ID, permission revocation, caching, and tool authorization.
+
 # Part 1: Chunking
 
 ## 1. The idea in one minute
