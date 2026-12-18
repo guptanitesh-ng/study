@@ -20,6 +20,52 @@ Throughout: **state trade-offs explicitly, never present a single option as if i
 
 ## 2. Requirements-gathering: the questions that matter
 
+### NFR mind map: workload, promise, mechanism, price
+
+```mermaid
+flowchart TD
+    W["1. Workload: what arrives?<br/>Peak traffic, read/write mix, bursts, hot keys"]
+    P["2. Promise: what must hold for this operation?"]
+    W --> P
+    P --> F["Performance and growth<br/>Latency, throughput, scalability"]
+    P --> R["Dependability<br/>Availability, reliability, resilience"]
+    P --> D["Data guarantees<br/>Consistency, durability"]
+    P --> O["Other constraints<br/>Security, privacy, operability, cost"]
+    F --> M["3. Mechanism: how will we meet the promise?"]
+    R --> M
+    D --> M
+    O --> M
+    M --> T["4. Price and proof: what gets worse?<br/>What do we measure or test under failure?"]
+```
+
+**Keep the layers separate.** A read/write ratio describes demand; *sustain 5,000 reads/s at p99 under 100 ms* is a target; caching is one possible technique. The mapping below is many-to-many: choose the technique for the bottleneck or failure you actually expect.
+
+### NFR to technique: interview quick reference
+
+| Category | Goal to recall | Techniques and the main catch |
+|---|---|---|
+| Performance | **Latency:** make one request faster | Index a slow lookup or cache repeated reads. Indexes add write work; cached values may be stale. |
+| Performance | **Throughput:** finish more work per second | Batch writes to amortize overhead; process independent jobs in parallel. Batching adds wait time; extra workers help only until the downstream bottleneck saturates. |
+| Growth | **Scalability:** handle more demand by adding resources | Load-balance across stateless instances; shard data when one database is the limit. A load balancer alone adds no capacity, and a hot key may still overload one shard. |
+| Dependability | **Availability:** keep serving when an instance or zone fails | Place replicas in independent failure zones; use health checks and failover. Surviving replicas need enough spare capacity. |
+| Dependability | **Reliability:** preserve the promised outcome across retries and partial failures | Use an idempotency key and durable deduplication to prevent a retried charge from charging twice; reconcile when the provider's outcome is unknown. A retry alone provides neither guarantee. |
+| Dependability | **Resilience:** contain a fault and recover | Set deadlines, isolate worker pools, and use a durable queue for deferrable work. Checkout can continue through an email outage, but the backlog must drain afterward. |
+| Data | **Consistency:** control what readers may observe | For fresh reads, use a consensus-backed store with linearizable reads; for eventual convergence, replicate asynchronously and reconcile conflicts. The former needs coordination; the latter permits stale reads. |
+| Data | **Durability:** keep an acknowledged write through a stated failure | Flush the log to durable storage before acknowledging; if loss of a zone must be tolerated, require a durable copy outside it before acknowledging. Stronger acknowledgements add write latency. |
+| Protection | **Security and privacy:** restrict access and retained data | Authorize each operation, encrypt in transit and at rest, and expire data after its retention period. Encryption does not prevent an authorized service from exposing too much. |
+| Operations | **Operability and cost:** diagnose failures and stay within budget | Trace requests across dependencies and alert on user-visible failures; right-size capacity against measured peaks. Telemetry and spare capacity both cost money. |
+
+### Worked examples: from promise to proof
+
+| Same system, different promise | Mechanism and price | What to check |
+|---|---|---|
+| Browse must stay fast during a sale; descriptions may lag. | Balance traffic across healthy instances; cache hot descriptions. The load balancer cannot fix a saturated database, and cache hits can be stale. | Measure p99 at peak, including cold-cache periods. |
+| After edits stop and communication recovers, regional copies of a description must converge. | **Eventual consistency** is the guarantee, not the mechanism. Async replication with retries and conflict resolution can deliver it. Eventual alone sets no time bound. | Disconnect a replica, update the description, reconnect it, and verify convergence. |
+| No new authorization may accept a session after revocation is confirmed. | Use an authoritative, strongly consistent check. A consensus-backed store may use a **quorum** internally; a replica count alone does not establish freshness. Refuse the request if freshness cannot be established. | Isolate one region, revoke elsewhere, then try the old session in the isolated region. |
+| Checkout need not wait for an email provider. | Record the order and an outbox entry atomically; deliver email work asynchronously. Checkout avoids provider latency, but email can lag and delivery retries need deduplication. | Stop the email worker; check that orders still complete and the backlog drains after recovery. |
+
+Use the map as a prompt, not a checklist to recite. Pick the two or three promises that change this design. For more scenarios, see the [requirement-to-decision guide](System-Design-Index.md).
+
 | Dimension | Questions to ask | Why it changes the design |
 |---|---|---|
 | **Read/write ratio** | Is this closer to Twitter (read-heavy, >100:1) or a payments ledger (write-heavy, strict ordering)? | Drives caching strategy, whether you denormalize, whether CQRS is worth the complexity (see [Design-Patterns-Principles-Notes.md § CQRS](Design-Patterns-Principles-Notes.md)). |
@@ -49,7 +95,7 @@ Rather than re-deriving each from scratch per problem, know these building block
 
 - **Load balancer** — distributes traffic across stateless service instances (round-robin, least-connections, consistent-hashing for session affinity); first thing between client and services in almost every design.
 - **API Gateway** — see [Microservices-Toolkit-Notes.md § Inter-Service Communication](Microservices-Toolkit-Notes.md) for the full pros/cons table.
-- **Cache (CDN / in-memory / distributed)** — see [Caching-Notes.md](../data/Caching-Notes.md) for cache-aside vs. write-through vs. write-behind, eviction policies, thundering-herd mitigation.
+- **Cache (CDN / in-memory / distributed/browser/HTTP)** — see [Caching-Notes.md](../data/Caching-Notes.md) for cache-aside vs. write-through vs. write-behind, eviction policies, thundering-herd mitigation.
 - **Message queue / event bus** — decouples producers from consumers, smooths load spikes, enables async workflows; see [Message-Middleware-Notes.md](Message-Middleware-Notes.md) for broker-specific trade-offs (Kafka vs. RabbitMQ, ordering, at-least-once delivery) and [Microservices-Toolkit-Notes.md](Microservices-Toolkit-Notes.md) for event ordering/idempotency patterns.
 - **Search index** — see [Elasticsearch-Notes.md](../data/Elasticsearch-Notes.md) when a problem needs free-text search, faceting, or relevance ranking that a relational `WHERE LIKE` can't deliver at scale.
 - **Document/wide-column/NoSQL store** — see [Cosmos-DB-Notes.md](../data/Cosmos-DB-Notes.md) for partition-key design, consistency-level tuning, and when it beats a relational store.
@@ -72,9 +118,20 @@ Each walkthrough is intentionally terse — it's meant to demonstrate *the shape
 ### 5.2 Design a rate limiter
 
 - **Requirements:** cap how many requests a client (by API key/user/IP) can make per time window; must be low-latency (it sits in the hot path of every request) and correct even under concurrent requests from the same client.
-- **Algorithms (know the trade-off, not just the name):** fixed window counter (simple, but allows 2x burst at window boundaries); sliding window log (accurate, but memory-heavy — one timestamp per request); sliding window counter (good approximation, bounded memory — usually the right default); token bucket (naturally allows controlled bursts, a common choice for API gateways).
+- **Algorithms (know the trade-off, not just the name):** fixed window counter (simple, but allows 2x burst at window boundaries); sliding window log (accurate, but memory-heavy — one timestamp per request); sliding window counter (good approximation, bounded memory — usually the right default); token bucket (naturally allows controlled bursts, a common choice for API gateways); Leaking bucket - The leaking bucket algorithm is similar to the token bucket except that requests are processed at a fixed rate. It is usually implemented with a first-in-first-out (FIFO) queue. A burst of traffic fills up the queue with old requests, and if they are not processed in time, recent requests will be rate limited.
 - **Where state lives:** a distributed cache (e.g. Redis) shared across all gateway instances, since the limiter must be consistent across horizontally-scaled nodes — a per-instance in-memory counter under-counts and lets through far more traffic than intended once you scale out.
-- **Deep dive the interviewer will likely steer into:** race conditions on concurrent increments (atomic INCR + TTL, or a Lua script for check-and-increment as one atomic operation) and what happens when the rate-limiter store itself is unavailable (fail-open vs. fail-closed is a real product decision, not a technicality).
+- **Deep dive the interviewer will likely steer into:** 
+    - Race conditions on **concurrent** increments (atomic INCR + TTL, or a Lua script for check-and-increment as one atomic operation) 
+    - Fault Tolerance - What happens when the rate-limiter store itself is unavailable (fail-open vs. fail-closed).  
+        - Fail closed will mean the API is unavailable to the user as long as the instance is not back up.
+        - While fail open risks burdening the system with excessive load as this redis failure are generally triggered during excessive usage or malicious traffic for DDoS.
+            - **For Abusive Traffic:**
+                - **Automatic blocking**: When a client hits rate limits consistently (say, 10 times in a minute), temporarily block their IP/API key entirely by adding them to a blocklist. The list can be kept in one of the Redis shards and only checked in case of cache misses.
+                - **DDoS protection**: Use services like Cloudflare or AWS Shield that can detect and block malicious traffic before it reaches your rate limiter.
+    - With redis db already being an in memory store for further **latency** impropvement tcp connection pooling is a good choice which helps avoid connection cost to redis cluster on each invocation. Also use of edge servers helps route request to nearest instance. Using eventual consistency for synchronization in replicas also helps reduce response time. 
+    - Redis instance can handle requests upto .2M/sec for a highly scalable system would need to have mutiple instances of redis **shards.** Could use either the user id or the API key as the hashing key. Also need to use consistent hashing to allow smooth add/remove of instances.
+    - Dynamic Rule Configuration should be push based ... ideally though the based on the config change the redis key would switch from say user id to API key based hashing. Also for push based config zookeeper is an ideal choice.
+
 
 ### 5.3 Design a chat/messaging system
 

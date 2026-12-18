@@ -79,9 +79,11 @@
     notes.forEach((note, index) => {
       const parts = note.path.split("/");
       const category = parts.length > 1 ? parts[0] : "other";
-      const label = category.toLowerCase() === "dsa"
-        ? "DSA"
-        : category.charAt(0).toUpperCase() + category.slice(1);
+      const label = category.split("-").map(word =>
+        ["ai", "dsa"].includes(word.toLowerCase())
+          ? word.toUpperCase()
+          : word.charAt(0).toUpperCase() + word.slice(1)
+      ).join(" ");
       if (query && !note.title.toLowerCase().includes(query) && !label.toLowerCase().includes(query)) {
         return;
       }
