@@ -303,6 +303,75 @@
     saveTimer = setTimeout(savePosition, 180);
   }
 
+  let mermaidLoader = null;
+  let diagramCounter = 0;
+
+  function loadMermaid() {
+    if (window.mermaid) {
+      return Promise.resolve(window.mermaid);
+    }
+    mermaidLoader ??= new Promise((resolve, reject) => {
+      const script = document.createElement("script");
+      script.src = "vendor/mermaid.min.js";
+      script.onload = () => {
+        window.mermaid.initialize({
+          startOnLoad: false,
+          securityLevel: "strict",
+          // SVG text labels: HTML labels get clipped in recent Chromium (mobile included).
+          htmlLabels: false,
+          flowchart: { htmlLabels: false },
+          theme: window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "default"
+        });
+        resolve(window.mermaid);
+      };
+      script.onerror = () => {
+        mermaidLoader = null;
+        script.remove();
+        reject(new Error("Diagram renderer could not be loaded"));
+      };
+      document.head.append(script);
+    });
+    return mermaidLoader;
+  }
+
+  // Loaded only for notes with diagrams so text-only notes stay fast on mobile.
+  async function renderDiagrams(isCurrent) {
+    const blocks = [...elements.document.querySelectorAll("pre > code.language-mermaid")];
+    if (blocks.length === 0) {
+      return;
+    }
+    let mermaid;
+    try {
+      mermaid = await loadMermaid();
+    } catch (error) {
+      blocks.forEach(code => code.parentElement.classList.add("diagram-source"));
+      return;
+    }
+    for (const code of blocks) {
+      if (!isCurrent()) {
+        return;
+      }
+      const pre = code.parentElement;
+      try {
+        const { svg } = await mermaid.render(`diagram-${++diagramCounter}`, code.textContent);
+        if (!isCurrent()) {
+          return;
+        }
+        const figure = document.createElement("div");
+        figure.className = "mermaid-diagram";
+        figure.innerHTML = svg;
+        const naturalWidth = figure.querySelector("svg")?.viewBox?.baseVal?.width;
+        if (naturalWidth) {
+          figure.style.setProperty("--diagram-width", `${Math.ceil(naturalWidth)}px`);
+        }
+        pre.replaceWith(figure);
+      } catch (error) {
+        pre.classList.add("diagram-source");
+        pre.title = `Diagram could not be rendered: ${error.message}`;
+      }
+    }
+  }
+
   async function openNote(index, pushHistory = false, explicitAnchor = "") {
     if (index < 0 || index >= notes.length) {
       return;
@@ -345,6 +414,10 @@
       elements.loading.hidden = true;
       elements.document.hidden = false;
       document.title = `${note.title} - Study Notes`;
+      await renderDiagrams(() => currentIndex === index);
+      if (currentIndex !== index) {
+        return;
+      }
       restorePosition(explicitAnchor || decodeURIComponent(location.hash.slice(1)));
     } catch (error) {
       elements.loading.hidden = true;
