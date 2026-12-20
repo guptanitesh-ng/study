@@ -106,6 +106,79 @@ Keep stable document and chunk identifiers, section/location for citations, sour
 
 **Metadata is not authorization.** Trusted retrieval and source-access code must enforce the current user's permissions. Propagated ACLs can become stale, so account for revocation, propagation delay, and how the system behaves when current access cannot be established.
 
+#### How metadata gets attached to every chunk
+
+The splitter never receives bare text. It receives a **document object**, which is text plus metadata from the system of record, and it **copies that metadata onto every chunk** it creates.
+
+```text
+Source system (SharePoint / Confluence / HR DB)
+   │  connector reads: content + doc_id + version + ACL + owner + effective_date
+   ▼
+Document { text, metadata }
+   │  parser adds structure: section path, clause number, page
+   ▼
+Splitter → chunk 1 { text, metadata + chunk_no=0 + section="4.2" }
+         → chunk 2 { text, metadata + chunk_no=1 + section="4.2.1" }
+   │  validation gate: reject any chunk missing required fields
+   ▼
+Embed → index record { id, vector, text, metadata as filterable fields }
+```
+
+LangChain's `split_documents()` copies each document's `metadata` onto every chunk. The training demo splits plain text, so its chunks have no metadata.
+
+```python
+doc = Document(
+    page_content=policy_text,
+    metadata={
+        "doc_id": "HR-POL-008",
+        "version": 7,
+        "source_url": "https://.../HR-POL-008",
+        "allowed_groups": ["grp-all-employees-in"],   # from the source system's ACL
+        "classification": "internal",
+        "effective_date": "2026-04-01",
+    },
+)
+chunks = splitter.split_documents([doc])        # every chunk gets the same metadata
+for i, c in enumerate(chunks):
+    c.metadata["chunk_no"] = i
+    c.metadata["chunk_id"] = f'{c.metadata["doc_id"]}:v{c.metadata["version"]}:{i}'
+```
+
+**Why copy metadata onto each chunk?** Vector indexes don't do joins. To filter during nearest-neighbour search, the access field must be in the **same record** as the vector. Storing the ACL once in a separate table forces filtering after retrieval (see point 5 below). The cost is that a permission change must update every chunk of that document, but this is a **metadata-only partial update with no re-embedding**:
+
+```json
+POST policy-chunks/_update_by_query
+{ "query": { "term": { "doc_id": "HR-POL-008" } },
+  "script": { "source": "ctx._source.allowed_groups = params.g",
+              "params": { "g": ["grp-hr-only"] } } }
+```
+
+#### Keeping metadata correct
+
+1. **Take metadata from the system of record, never from the text.** The connector reads ACLs from SharePoint or Graph permissions, Confluence restrictions, or the HR database. Never ask an LLM to work out who should see a document from its content.
+2. **Fail closed at ingestion.** A schema check rejects chunks without `doc_id`, `version`, or `allowed_groups`; an Elasticsearch mapping with `"dynamic": "strict"` adds a second guard. Rejected chunks go to a dead-letter queue. An empty ACL means **nobody**, never **everybody**.
+3. **Store groups, not individual users.** When Alice joins HR, only her group membership changes; no chunks are updated. The user's groups are resolved at query time from the token or, for group overage, from Graph.
+4. **Resolve inheritance during ingestion.** SharePoint permissions are often inherited from a folder or site. Store the **effective** groups, because the index can't evaluate inheritance at query time.
+5. **Filter inside the search, not afterwards.** With post-filtering, the top 50 results might all be HR-only and Alice receives nothing, even though allowed chunks exist. Unauthorized text may also reach the reranker or logs. Apply the same filter to the BM25 query in hybrid search.
+
+   ```json
+   "knn": { "field": "embedding", "query_vector": [...], "k": 50, "num_candidates": 200,
+            "filter": { "terms": { "allowed_groups": ["grp-all-employees-in", "grp-eng"] } } }
+   ```
+
+6. **Use deterministic chunk IDs** such as `doc_id:version:chunk_no`. A new version writes new chunks, switches the current version, then deletes old chunks by `doc_id` and `version` (Day 2).
+7. **Split documents whose sections have different access.** If section 5 of a policy is HR-only, ingest it as a separate document with its own ACL.
+8. **Reconcile regularly.** Webhooks or change feeds handle fast updates; a nightly job compares source ACLs and versions with the index for each `doc_id` and repairs drift.
+9. **Record `acl_synced_at`** on chunks. For highly sensitive data, recheck access with the source system at retrieval time (Day 2, revocation).
+
+**Likely follow-ups:**
+
+- *"A permission changes. Do you re-embed?"* No. Update the metadata field on that document's chunks. Only content changes need new embeddings.
+- *"How do you know no chunk is missing an ACL?"* Schema validation at ingestion, a strict index mapping, and a daily check that counts chunks without `allowed_groups`. That count must be 0.
+- *"A user belongs to 300 groups."* Use a `terms` filter with those groups, or map groups to fewer coarse access tags during ingestion. Resolve overage claims server-side through Graph.
+
+**Interview summary:** "The connector reads content, version, and the effective ACL from the system of record. Every chunk inherits that metadata and is stored in the same index record as its vector, with a deterministic ID. Ingestion rejects chunks without ACLs, access is filtered inside the search, permission changes are metadata-only updates, and reconciliation catches drift."
+
 ## 6. Relating this to the training demo
 
 The training demo uses LangChain's `RecursiveCharacterTextSplitter` with a target size of **500 characters**, an overlap of **50 characters**, and `len` as its length function. It prefers paragraph and line boundaries before smaller separators. Its search retrieves three similar chunks.
@@ -288,6 +361,62 @@ For "What does HR-POL-008 say about working from home?", keyword search can matc
 
 An application may use a backend's native hybrid API or combine separate retrievers. The exact API depends on the product. In the basic training example, `similarity_search(query, k=3)` performs vector retrieval; it is not hybrid search.
 
+### Keyword search (BM25) and why vector search alone is not enough
+
+Keyword search is the standard Elasticsearch `match` query. It uses an inverted index and BM25, which scores a chunk by:
+
+- how often the query terms appear in the chunk (term frequency)
+- how rare those terms are across the index (inverse document frequency)
+- chunk length, so long chunks don't win just by containing more words
+
+Each method misses what the other finds:
+
+| Question | Vector search | Keyword search (BM25) |
+|---|---|---|
+| "What does **HR-POL-008** say about WFH?" | Weak: an ID has little meaning, so its vector is close to many other policy IDs | Strong: exact match on the token |
+| "When is **Form 16** issued?" / "What's the **EPF** rate?" | Rare acronyms and codes may be represented poorly | Strong: rare terms get a high score |
+| "Can I **work from home** on Fridays?" when the policy says "**remote work**" | Strong: it understands paraphrases | Misses: no shared words |
+| Error code `ERR-4012`, SKU `AB-77-X`, employee name | Weak | Strong |
+
+Enterprise questions often combine both: "Does **HR-POL-008** let me **work from home** when I handle restricted data?" Hybrid search improves **recall** because a chunk found by either method becomes a candidate.
+
+### Merging the lists: Reciprocal Rank Fusion (RRF)
+
+Raw scores can't be added. BM25 scores are unbounded (for example 3.2 or 17.8), while cosine similarity falls in a narrow range such as 0.70 to 0.85. RRF uses rank positions instead:
+
+```text
+RRF score(chunk) = Σ  1 / (60 + rank in each list)      60 is the usual constant
+```
+
+| Chunk | BM25 rank | Vector rank | RRF score |
+|---|---|---|---|
+| HR-POL-008 §3, restricted-data exception | 1 | 7 | 1/61 + 1/67 = **0.0313** |
+| Remote-work overview | 9 | 1 | 1/69 + 1/61 = **0.0309** |
+| Leave policy mentioning "HR-POL-008" | 2 | not returned | 1/62 = 0.0161 |
+
+A chunk that ranks reasonably well in **both** lists rises to the top. A chunk found by only one method is still included, but lower. The constant 60 reduces the gap between neighbouring ranks such as 1 and 2; products expose it as a setting.
+
+```text
+question ─┬─ BM25 (inverted index)   top 50 ─┐
+          │      same ACL filter             ├─ RRF merge → top 50 → cross-encoder rerank → top 3–5 → LLM
+          └─ vector (HNSW)           top 50 ─┘
+```
+
+### Where hybrid search is implemented
+
+- **Elasticsearch:** an `rrf` retriever combining a `standard` (`match`) retriever and a `knn` retriever in one request, with chunk text and embedding in the same document.
+- **Azure AI Search:** send `search` (keyword) and `vectorQueries` in the same request. Results are merged with RRF, and the semantic ranker can rerank afterward.
+- **PostgreSQL:** full-text search (`tsvector`) with pgvector, merged with RRF in SQL or application code.
+- **FAISS:** vectors only. A separate keyword index is needed, with the merge done in application code. This is one reason enterprise systems move beyond FAISS alone.
+
+### Hybrid search pitfalls
+
+1. **Both searches must apply the same authorization filter.** A common bug filters the vector query but not the keyword query, which leaks restricted chunks through BM25.
+2. **It costs more.** Two indexes, two queries, and both must stay in sync during updates and deletions.
+3. **It is not automatically better.** Compare hybrid, keyword-only, and vector-only retrieval on the evaluation set using recall@k. For a corpus with few IDs and codes, vector search alone may be enough.
+
+**Interview summary:** "Vector search finds paraphrases, and BM25 finds exact IDs, codes, and rare terms. Enterprise questions need both. I run them in parallel with the same ACL filter, merge with RRF because the score scales aren't comparable, and then rerank the merged candidates with a cross-encoder."
+
 ### When does reranking happen?
 
 Initial retrieval finds a candidate set quickly. A reranker then scores the question against those candidate passages and selects the most relevant for the prompt.
@@ -297,6 +426,61 @@ Illustration: retrieve 10 candidates -> rerank -> send 3 passages
 ```
 
 The extended training example follows this pattern with an optional cross-encoder. These counts are demo values, not recommended defaults. Reranking adds latency and cost and must be authorized to process the selected data. It **cannot recover evidence that the first retrieval stage never returned**.
+
+### How reranking works: bi-encoder compared with cross-encoder
+
+**Initial retrieval uses a bi-encoder (embeddings).**
+
+```text
+question → embedding model → vector q ┐
+                                       ├─ cosine(q, c) → score
+chunk    → embedding model → vector c ┘   (chunk vectors computed at ingestion)
+```
+
+The question and chunk are encoded **separately**. Because chunk vectors are precomputed, searching millions of chunks takes milliseconds. However, each chunk is compressed into one vector before the question is known, so a detail such as "*unless* the employee handles restricted data" may barely affect similarity.
+
+**A cross-encoder reranker reads them together.**
+
+```text
+[question] [SEP] [chunk text] → transformer → relevance score
+```
+
+Attention can compare every word in the question with every word in the chunk, so the model can connect "restricted data" in the question to the exception clause. This is more accurate, but nothing can be precomputed: every question-chunk pair requires a full model run. That is why only 20 to 100 candidates are reranked, not the whole index.
+
+The bi-encoder searches broadly but roughly; the cross-encoder compares each candidate in detail.
+
+```python
+from sentence_transformers import CrossEncoder
+
+reranker = CrossEncoder("cross-encoder/ms-marco-MiniLM-L-6-v2")
+
+candidates = vector_store.similarity_search(question, k=10)      # INITIAL_K, after ACL filtering
+pairs = [(question, c.page_content) for c in candidates]
+scores = reranker.predict(pairs)                                  # one score per pair
+top = [c for c, s in sorted(zip(candidates, scores),
+                            key=lambda x: x[1], reverse=True)][:3]   # TOP_K
+```
+
+### Reranker options
+
+| Option | Examples | Trade-off |
+|---|---|---|
+| Self-hosted cross-encoder | `ms-marco-MiniLM`, `bge-reranker` | Low cost and data stays in your environment, but you operate it, preferably on a GPU |
+| Managed reranker | Cohere Rerank, Azure AI Search semantic ranker, Elasticsearch `text_similarity_reranker` | Simple to adopt, but adds a network call and sends text to that service |
+| LLM as reranker | A model scores or orders passages | Flexible and can follow instructions, but slow, expensive, and less consistent |
+| Business rules | Boost current versions, authoritative sources, or recent documents | Cheap and explainable; often combined with a model score |
+
+**Reciprocal Rank Fusion (RRF) is not reranking.** It merges ranked lists from keyword and vector search using rank positions only; it does not read the text. A typical pipeline is hybrid retrieval → RRF merge → cross-encoder rerank.
+
+### Reranking in production
+
+1. **Latency grows with candidate count and length.** Reranking 50 chunks of 500 tokens can take tens to hundreds of milliseconds on a GPU and much longer on a CPU. Under load, this stage often affects p99. Limit candidates, batch pairs, and set a timeout that falls back to the original retrieval order instead of failing the request.
+2. **The reranker has its own input limit.** Many cross-encoders accept about 512 tokens for the question and chunk together. A clause at the end of a long chunk can be cut off before scoring, so chunk size must fit the reranker as well as the embedding model.
+3. **Scores are not comparable across questions.** A score of 0.7 means different things for different questions. Set any "no relevant evidence" threshold using the evaluation set.
+4. **Reranking cannot fix low recall.** Increase `INITIAL_K` or use hybrid retrieval when required evidence is missing from the candidates.
+5. **Authorize before reranking**, especially when the reranker is an external service.
+
+**Interview summary:** "First-stage retrieval uses precomputed embeddings to find about 50 candidates quickly, optimizing for recall. A cross-encoder scores each authorized candidate together with the question, which catches conditions and exceptions that embeddings miss. I keep the top 3 to 5 for the prompt, limit candidates, set a timeout that falls back to the original order, and make sure chunks fit the reranker's input limit."
 
 ## 15. User permissions and security
 

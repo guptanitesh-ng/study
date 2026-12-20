@@ -40,6 +40,35 @@ Thirty to fifty reviewed cases across these categories detect more real regressi
 
 **Follow-up: who writes the expected answers?** Subject-matter owners review them, because they know which exceptions matter. An LLM judge can score paraphrased answers at scale, but check a sample against human review, especially for safety cases.
 
+### Precision and recall
+
+They measure two different retrieval mistakes: returning wrong results and missing correct ones.
+
+| Metric | Question it answers | Mistake it measures |
+|---|---|---|
+| **Precision** | Of the chunks retrieved, how many were relevant? | Including noise |
+| **Recall** | Of all the relevant chunks, how many were retrieved? | Missing evidence |
+
+**Example:** for "Can I work remotely three days a week if I handle restricted data?", three chunks are relevant: **A** (the three-day limit), **B** (the restricted-data exception requiring manager approval), and **C** (the approval process). Retrieval with `top_k=10` returns A and C, but not B.
+
+- **Precision@10** = 2 relevant ÷ 10 retrieved = **20%**. Eight chunks are noise.
+- **Recall@10** = 2 found ÷ 3 relevant = **67%**. The exception is missing.
+
+**Trade-off:** increasing `k` from 10 to 50 usually improves recall and lowers precision. Reducing `k` to 3 does the opposite.
+
+**Where each one matters in the pipeline**
+1. **Initial retrieval should favor recall.** If B is not retrieved, no later stage can recover it, and the model confidently answers "yes, three days." This is why the demo retrieves `INITIAL_K=10` candidates.
+2. **Reranking improves precision.** The cross-encoder keeps the best 3 of 10, so the model receives focused evidence. Noise costs tokens and can distract the model.
+
+Retrieve broadly for recall, then rerank for precision.
+
+**Related terms**
+- **Hit rate@k:** whether at least one relevant chunk is in the top k. It is simpler, but it does not show that the exception is missing.
+- **MRR and nDCG:** rank-aware metrics. A relevant chunk at rank 1 scores better than one at rank 9. Use them when position affects whether a chunk survives reranking or the context limit.
+- **Answer-level precision and recall:** precision asks whether every claim is supported by the evidence (faithfulness). Recall asks whether the answer includes every required fact (completeness), such as the approval requirement.
+
+**Follow-up: which matters more?** It depends on the cost of each mistake. For a policy or compliance assistant, missing the exception is worse, so prioritize retrieval recall. For final context, prioritize precision, because noise increases cost and can mislead the model. For the **authorization filter**, an unauthorized chunk is a security incident, not a precision issue: the target is zero, regardless of recall.
+
 ## 3. Request tracing with OpenTelemetry
 
 Automatic instrumentation traces calls between services. It cannot see the RAG stages within the chat service, so add custom spans at those stage boundaries.
