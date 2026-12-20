@@ -4,7 +4,7 @@
     {
       "path": "design/Security-Notes.md",
       "title": "Application Security: Practical Notes",
-      "bytes": 129395
+      "bytes": 129419
     },
     {
       "path": "design/Architecture-Notes.md",
@@ -24,7 +24,7 @@
     {
       "path": "design/Cloud-Fundamentals-Notes.md",
       "title": "Cloud Fundamentals, Containers and CI/CD Notes",
-      "bytes": 46133
+      "bytes": 63906
     },
     {
       "path": "java/Java-Core-Notes.md",
@@ -82,6 +82,11 @@
       "bytes": 48061
     },
     {
+      "path": "design/Kafka-Notes.md",
+      "title": "Kafka Notes: Building the Mental Model from JMS/MQ",
+      "bytes": 22826
+    },
+    {
       "path": "dsa/Legacy-Algorithms-Reference.md",
       "title": "Legacy Algorithms Reference",
       "bytes": 5035
@@ -89,7 +94,7 @@
     {
       "path": "design/Message-Middleware-Notes.md",
       "title": "Message Middleware: JMS, MDBs and the Kafka Gap",
-      "bytes": 59614
+      "bytes": 59716
     },
     {
       "path": "design/Microservices-Toolkit-Notes.md",
@@ -144,7 +149,7 @@
     {
       "path": "design/System-Design-Index.md",
       "title": "System Design Prep: Navigation Index",
-      "bytes": 10174
+      "bytes": 3555
     },
     {
       "path": "spring/Testing-Practices-Notes.md",

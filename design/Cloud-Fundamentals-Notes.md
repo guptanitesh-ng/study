@@ -1,6 +1,6 @@
 # Cloud Fundamentals, Containers and CI/CD Notes
 
-Reviewed: November 19, 2026. Source: the seven-page Cloud Fundamentals PDF (hypervisors, VMs, containers, Docker internals, Kubernetes/AKS/EKS/GKE/OpenShift/PCF, PaaS comparisons), plus a prior session on AKS scaling/Helm/control-plane mechanics, folded in to cover the CI/CD + containerization gap this prep identified earlier. Observability (OpenTelemetry/Azure Monitor/App Insights) and Bicep/IaC sections were added later to close two further resume gaps the user chose to fold in here rather than spin out into separate files.
+Reviewed: November 19, 2026. Source: the seven-page Cloud Fundamentals PDF (hypervisors, VMs, containers, Docker internals, Kubernetes/AKS/EKS/GKE/OpenShift/PCF, PaaS comparisons), plus a prior session on AKS scaling/Helm/control-plane mechanics, folded in to cover the CI/CD + containerization gap this prep identified earlier. Observability (OpenTelemetry/Azure Monitor/App Insights) and Bicep/IaC sections were added later to close two further resume gaps the user chose to fold in here rather than spin out into separate files. A later pass merged a Q&A guide on virtualization, Docker and Kubernetes for Spring Boot (plus four reference diagrams, redrawn and corrected here) into §2, §3, §5 and §8.10–8.12.
 
 **Context that shapes this file:** hands-on experience is strong on the application side (Spring Boot services deployed *onto* AKS/Kubernetes) but thin on owning the pipeline and cluster plumbing itself — build/push/deploy automation, Helm internals, autoscaling knobs. That's a normal division of labor (app teams vs. platform/DevOps teams), not a disqualifying gap — but it means this file leans deliberately toward the parts an app developer is expected to reason about in an interview (why a container, what a pipeline stage catches, how scaling decisions get made) rather than infra-team depth (cluster bring-up, networking, etcd internals).
 
@@ -31,9 +31,33 @@ A **container** doesn't virtualize hardware — it shares the host's kernel and 
 | **cgroups** (control groups) | What a process can *use* — CPU, memory, I/O, and process-count limits/accounting |
 | **Union filesystem** (OverlayFS) | Layers multiple read-only image layers plus one writable layer into a single merged view |
 
-Because there's no second kernel to boot, containers start in milliseconds/seconds and have near-zero overhead per instance — the trade-off is weaker isolation than a VM (a kernel-level exploit can cross container boundaries; a hypervisor escape is a much rarer class of bug). This is *why* production clusters often run containers **inside** VMs (an AKS node is a VM; pods are containers on it) — VM-level isolation at the node boundary, container-level density inside it.
+Because there's no second kernel to boot, containers start in milliseconds/seconds and have near-zero overhead per instance — the trade-off is weaker isolation than a VM (a kernel-level exploit can cross container boundaries; a hypervisor escape is a much rarer class of bug). This is *why* production clusters often run containers **inside** VMs (an AKS node is usually a VM; each pod on it wraps one or more containers — see [Node, pod and container hierarchy](#node-pod-and-container-hierarchy)) — VM-level isolation at the node boundary, container-level density inside it.
 
-**OverlayFS copy-on-write, in one sentence:** a container's writable layer only ever contains the files it has changed; reads fall through to the read-only image layers underneath, so ten containers from the same image share the same underlying layers on disk and only pay storage for their own diffs.
+```mermaid
+flowchart TB
+    subgraph HW["Physical server in an Azure region"]
+        HV["Type 1 hypervisor"]
+        subgraph VM["Guest VM = AKS worker node"]
+            K["Guest Linux kernel<br/>namespaces + cgroups live here"]
+            RT["kubelet + containerd"]
+            C1["Container: order-service JVM"]
+            C2["Container: payment-service JVM"]
+        end
+    end
+    HV -->|"virtualizes hardware for"| VM
+    RT -->|"starts"| C1
+    RT -->|"starts"| C2
+    C1 -.->|"system calls"| K
+    C2 -.->|"system calls"| K
+```
+
+What this picture should make you say precisely in an interview:
+- Containers share the **VM's guest kernel**, not the physical host's kernel. The hypervisor boundary still sits between this VM and other tenants' VMs.
+- A kernel crash or kernel exploit inside this VM affects every container on this node, but not other VMs on the same physical server.
+- Docker is not required at runtime. Kubernetes' kubelet usually talks to **containerd** through the Container Runtime Interface; Docker is mostly the developer-side build tool.
+- Docker Desktop on Windows or macOS runs Linux containers inside a small hidden Linux VM, because those containers need a Linux kernel. That's why file-sharing and networking behave differently on a laptop than on a Linux CI agent.
+
+**OverlayFS copy-on-write, in one sentence:** a container's writable layer only ever contains the files it has changed; reads fall through to the read-only image layers underneath, so ten containers from the same image share the same underlying layers on disk and only pay storage for their own diffs. The layer diagram and the "what survives a restart" table are in [Container storage: what survives a restart](#container-storage-what-survives-a-restart).
 
 **Interview framing that lands better than "containers are lightweight VMs":** a container is a normal Linux process with restricted visibility and bounded resources, not a separate virtual machine — that's the reason for the startup-time and density difference, and it's also why "what happens on kernel panic" differs (one shared kernel crash takes down every container on that host, unlike VMs on a hypervisor).
 
@@ -65,12 +89,60 @@ COPY src ./src
 RUN mvn package
 ```
 
+**Why this ordering works:** Docker decides whether a `COPY` layer can be reused by checksumming the copied files. If `pom.xml` hasn't changed, the `COPY pom.xml` layer is a cache hit, so the expensive dependency-download layer after it is reused too. Only `COPY src` and `mvn package` rerun on an ordinary code change.
+
+**What `dependency:go-offline` does, and where it misleads:** it asks Maven to resolve the project's declared dependencies and plugins up front, so they're baked into a cached layer. It's best effort, not a guarantee:
+- Plugins and providers that Maven resolves only at execution time (for example, test-framework providers) can still be downloaded during `mvn package`.
+- Dependencies behind a profile that isn't active during the `go-offline` step aren't fetched.
+- A `-SNAPSHOT` dependency can change upstream without `pom.xml` changing, so the cached layer can silently keep an old snapshot. Release builds should use fixed versions.
+- In a multi-module build, copy every module's `pom.xml` before the dependency step, or the step can't see the whole project.
+
+An alternative with BuildKit is a cache mount, `RUN --mount=type=cache,target=/root/.m2 mvn package`, which keeps the local Maven repository between builds without putting it in an image layer. Pair either approach with a **multi-stage build**: compile in a Maven/JDK image, then copy only the JAR into a smaller JRE runtime image, so build tools and the `.m2` cache never ship to production.
+
+*Interviewer follow-up: "Your CI build re-downloads dependencies every time even though you ordered the Dockerfile correctly — why?"* Most often the CI agent is ephemeral and starts with an empty Docker layer cache. The Dockerfile ordering is right, but there's no previous cache to hit. Fix it by exporting and importing the build cache (for example, a registry-backed BuildKit cache) or by using a persistent build agent.
+
 **Volumes vs. bind mounts vs. the container's own layer:**
 - **Container writable layer** — fast, but gone the moment the container is removed (`docker rm`). Fine for scratch/temp data only.
 - **Named volume** — Docker-managed storage, outlives the container, portable across container recreation — the right default for a DB's data directory.
 - **Bind mount** — maps a specific host path in; mainly a local-dev convenience (live-reload source code into a running container), not something you'd rely on in a cluster where the host filesystem isn't guaranteed to be the same machine next time.
 
 **Vagrant's role (why it still comes up):** Vagrant manages *VM* lifecycles (spin up/tear down a reproducible VM from a box image, often backed by VirtualBox) — it solves "give every developer an identical full-OS sandbox," a different problem from Docker's "package and run app processes with OS-level isolation." Teams that adopted containers largely replaced Vagrant for that use case, but Vagrant is still relevant when you genuinely need a different *kernel*/OS, not just an isolated process.
+
+### Container storage: what survives a restart
+
+```mermaid
+flowchart TB
+    subgraph View["What the process sees at /"]
+        M["Merged view<br/>/app/app.jar, /tmp/upload.part, /data/orders.db"]
+    end
+    U["upperdir: container writable layer<br/>new and changed files for THIS container only"]
+    subgraph Lower["lowerdir: read-only image layers, shared by every container from the image"]
+        L3["Layer 3: COPY app.jar"]
+        L2["Layer 2: dependencies"]
+        L1["Layer 1: base OS + JRE"]
+    end
+    PV[("Volume mounted at /data<br/>emptyDir or PVC")]
+    M --> U
+    U -->|"reads fall through"| L3
+    L3 --> L2 --> L1
+    L1 -.->|"first write to an existing file<br/>copies it UP into upperdir"| U
+    M -->|"/data bypasses the layers"| PV
+```
+
+- **Copy-on-write:** when the process modifies a file that exists only in an image layer, OverlayFS copies the whole file **up** into the writable layer and changes that copy. The image layer is never modified. A large file changed in place can therefore be surprisingly slow and expensive the first time.
+- **Deletes are recorded, not performed:** deleting an image file creates a "whiteout" marker in the writable layer. The image doesn't get smaller, which is why `RUN apt-get install ... && rm` must happen in the *same* Dockerfile instruction to actually save space.
+- **The writable layer belongs to one container instance.** It's discarded when that container is removed or recreated. A Kubernetes container restart creates a new container instance, so don't rely on anything written there surviving the restart.
+- **A volume is mounted into the container's filesystem view.** Writes under its mount path go to the volume's storage and never touch the OverlayFS layers.
+
+| Data written to | Container process crashes and restarts | Pod deleted or rescheduled | Node lost |
+|---|---|---|---|
+| Container writable layer | ❌ New container instance starts with an empty writable layer | ❌ | ❌ |
+| `emptyDir` volume | ✅ Lives as long as the pod lives on this node | ❌ | ❌ |
+| PVC backed by Azure Disk / EBS | ✅ | ✅ Re-attached to the new pod | ✅ Usually, subject to the disk's zone and attach constraints |
+
+Two precise distinctions for an interview:
+- A **PersistentVolumeClaim** is the pod's *request* for storage. The **PersistentVolume** and its backing disk (Azure Disk, EBS) hold the data. Whether the data survives deleting the PVC depends on the reclaim policy: `Delete` removes the disk, `Retain` keeps it.
+- An Azure Disk is zonal and usually attaches to one node at a time (`ReadWriteOnce`). A pod rescheduled into a different availability zone can't attach it. That's a real scheduling failure mode for stateful pods, not just a storage detail.
 
 ## 4. CI/CD for a containerized app — the pipeline an interviewer expects you to reason about
 
@@ -105,13 +177,46 @@ commit/PR → build & unit test → build container image → push to registry
 
 **GitOps (Argo CD/Flux) vs. a push-based pipeline:** a traditional pipeline *pushes* `helm upgrade` from CI into the cluster; GitOps instead has a controller *inside* the cluster continuously reconciling against a Git repo's declared state — the pipeline's job becomes "update the Git repo," and the in-cluster controller does the actual apply. Benefit: the cluster's desired state is always auditable from Git history, and drift (someone ran `kubectl edit` by hand) gets silently reverted on the next reconcile instead of lingering unnoticed.
 
-**A scenario worth having ready:** *"Deployment succeeded in the pipeline but the new pods are crash-looping — what do you check?"* Pipeline "success" usually only means the image built/pushed and `kubectl apply`/`helm upgrade` was accepted by the API server — it does **not** mean the pods became healthy. Check (in order): `kubectl describe pod` for the failure reason (`CrashLoopBackOff`, `ImagePullBackOff`, `OOMKilled`), then pod logs for the actual exception, then whether a config/secret the app expects (env var, ConfigMap, connection string) exists in *this* environment/namespace — a very common real cause is an environment-specific config value missing or stale after promotion.
+**A scenario worth having ready:** *"Deployment succeeded in the pipeline but the new pods are crash-looping — what do you check?"* Pipeline "success" usually only means the image built/pushed and `kubectl apply`/`helm upgrade` was accepted by the API server — it does **not** mean the pods became healthy. Check (in order): `kubectl describe pod` for the failure reason (`CrashLoopBackOff`, `ImagePullBackOff`, `OOMKilled`), then pod logs for the actual exception, then whether a config/secret the app expects (env var, ConfigMap, connection string) exists in *this* environment/namespace — a very common real cause is an environment-specific config value missing or stale after promotion. The full symptom-to-cause table and diagnostic tree are in §8.10 under [Pod restart triage table](#pod-restart-triage-table).
 
 ## 5. Kubernetes/AKS ecosystem
 
 **AKS = managed control plane.** Microsoft/Azure runs the API server, scheduler, controller-manager, and `etcd`; you manage node pools, workloads, and configuration. This is why most app-team engineers never touch the control plane directly — Helm/`kubectl` talk *to* the control plane, they don't replace it.
 
-**Node ≈ VM.** An AKS node is normally an Azure VM (via a VM Scale Set) that joined the cluster; a node can run pods from many different applications (no default one-app-per-node boundary) unless you deliberately isolate with taints/tolerations + node selectors + a dedicated node pool. A node belongs to exactly one cluster — clusters never share worker nodes, even in the same subscription/VNet.
+**Node ≈ VM.** An AKS node is normally an Azure VM (via a VM Scale Set) that joined the cluster; a node can run pods from many different applications (no default one-app-per-node boundary) unless you deliberately isolate with taints/tolerations + node selectors + a dedicated node pool. A node belongs to exactly one cluster — clusters never share worker nodes, even in the same subscription/VNet. (Exceptions to "node = VM" exist, such as AKS virtual nodes backed by Azure Container Instances, but a normal node pool is VMs.)
+
+### Node, pod and container hierarchy
+
+"A pod is a container" is the most common imprecise answer. A **pod** is the scheduling unit: a group of one or more containers that Kubernetes always places on the same node and gives one network identity.
+
+```mermaid
+flowchart TB
+    subgraph Node["Worker node: Azure VM in a VM Scale Set"]
+        KL["kubelet + containerd"]
+        subgraph PA["Pod A — one IP, e.g. 10.244.1.5"]
+            A1["order-service container"]
+        end
+        subgraph PB["Pod B — one IP, e.g. 10.244.1.6"]
+            B1["payment-service container"]
+            B2["log-shipper sidecar container"]
+            V[("emptyDir volume<br/>mounted in both containers")]
+        end
+    end
+    KL --> PA
+    KL --> PB
+    B1 <-->|"localhost:9090"| B2
+    B1 -->|"writes /var/log/app"| V
+    B2 -->|"reads /var/log/app"| V
+```
+
+| Inside one pod, containers… | Shared? | Why it matters |
+|---|---|---|
+| Network namespace and pod IP | ✅ Shared | Containers reach each other over `localhost`, so two containers in one pod can't both listen on the same port |
+| Filesystem | ❌ Not shared by default | Each container has its own image and writable layer; they share files only through a volume mounted into both |
+| Lifecycle and placement | ✅ Scheduled, started and deleted together | Scale the pod and you scale every container in it, which is why unrelated services belong in separate pods |
+| Resource requests and limits | Set per container | The pod's total request is the sum, and the scheduler must find a node that fits the whole pod |
+
+*Interviewer follow-up: "When would you put two containers in one pod instead of two pods?"* Only when they must share the pod's network identity or local files and must always scale and live together. A log shipper, service-mesh proxy or auth sidecar is the usual example. Two independently scaled microservices never belong in one pod.
 
 **Two separate scaling layers — the distinction interviewers probe for:**
 
@@ -298,12 +403,41 @@ Most often it means the template's declared state no longer includes a resource 
 
 `kubectl describe pod` and `kubectl get pod -o wide` first, then logs — but interviewers are really listening for whether you can distinguish the *restart reasons*, because each implies a different fix:
 
-- **`CrashLoopBackOff`** — the container process itself exits (uncaught exception at startup, bad config, failed DB connection at boot). Fix is in application logs, not Kubernetes.
-- **`OOMKilled`** — the container hit its memory *limit* and the kernel's cgroup OOM killer terminated it; this is a hard kill, not a graceful shutdown, so `SIGTERM` handlers never ran. Fix is raising the limit or finding the actual leak/misconfigured heap size (`-Xmx` set too close to or above the container limit is the classic JVM version of this).
+- **`CrashLoopBackOff`** — not a cause, but Kubernetes' *back-off state* after the container has exited or been killed repeatedly; kubelet waits longer before each restart attempt. The cause is in `Last State` (reason and exit code) and in `kubectl logs --previous`, which shows the output of the instance that died rather than the fresh one. Typical underlying causes: uncaught exception at startup, bad config, failed DB connection at boot, OOM kills, or probe kills.
+- **`OOMKilled`** — the container hit its memory *limit* and the kernel's cgroup OOM killer terminated it; this is a hard kill, not a graceful shutdown, so `SIGTERM` handlers never ran. It can happen at any point in the container's life, not only during startup. Fix is raising the limit or finding the actual leak/misconfigured heap size (`-Xmx` set too close to or above the container limit is the classic JVM version of this — see §8.12 for why heap is not the JVM's only memory).
 - **`ImagePullBackOff`** — registry auth, wrong tag, or network policy blocking the node from reaching the registry; nothing to do with the app code at all.
 - **Liveness probe failure** (pod shows `Running` but restarts anyway, no crash in logs) — the app is alive but the *probe* can't get a timely 200, often because the probe hits an endpoint doing real work (DB health check) that's slow under load, so Kubernetes kills a pod that was actually fine, just momentarily slow.
 
 Being able to name which log/describe output narrows which of these it is — rather than "I'd check the logs" as a generic answer — is the actual signal interviewers are probing for.
+
+#### Pod restart triage table
+
+```mermaid
+flowchart TD
+    S["Pod not serving traffic"] --> Q1{"What does describe pod show?"}
+    Q1 -->|"Pending"| P["Scheduling problem:<br/>requests don't fit, taints, PVC can't bind or attach"]
+    Q1 -->|"Waiting: ImagePullBackOff / ErrImagePull"| I["Registry auth, wrong tag,<br/>or node can't reach the registry"]
+    Q1 -->|"Waiting: CreateContainerConfigError"| C["Referenced ConfigMap / Secret<br/>or key missing in this namespace"]
+    Q1 -->|"Waiting: CrashLoopBackOff<br/>or restart count rising"| Q2{"Last State reason and Events"}
+    Q2 -->|"OOMKilled, exit 137"| O["Container memory limit hit:<br/>JVM heap + non-heap vs limit"]
+    Q2 -->|"Error, exit 1 or similar"| E["App exited: read logs --previous"]
+    Q2 -->|"Events: Liveness / Startup probe failed"| L["Probe killed it: probe target,<br/>timeouts, or startup budget too short"]
+    Q1 -->|"Running, READY 0/1, no restarts"| R["Readiness failing:<br/>removed from Service endpoints, not restarted"]
+    Q1 -->|"Failed, reason Evicted"| V["Node pressure: kubelet evicted the pod,<br/>ReplicaSet creates a replacement elsewhere"]
+```
+
+| What you see | Where you see it | What it actually means | First fix direction |
+|---|---|---|---|
+| `Pending` with `0/N nodes are available: Insufficient memory` | Events in `describe pod` | No node has enough *unrequested* capacity for the pod's requests | Check requests, node-pool size, cluster autoscaler limits |
+| `ImagePullBackOff` | Container state | Kubelet can't fetch the image | Tag, registry permissions (AKS ↔ ACR attachment), egress rules |
+| `CreateContainerConfigError` | Container state | Pod spec references config that doesn't exist here | Create or fix the ConfigMap/Secret for *this* environment |
+| `CrashLoopBackOff`, Last State `Error`, exit code 1 | Container state + `logs --previous` | The app started and then exited | Fix the exception: config, credentials, dependency at boot |
+| Last State `OOMKilled`, exit code 137 | Container state | Kernel killed the process at the container memory limit | Size the limit for heap plus non-heap memory, or find the leak |
+| Restarts with `Liveness probe failed` events | Events | Kubelet decided the container was unhealthy and killed it | Probe target, `timeoutSeconds`, `failureThreshold`, GC pauses |
+| `Running`, READY `0/1`, restart count not rising | `get pod` + Events | Readiness failing: no traffic, but no restart | Is readiness checking something this pod can't fix itself? |
+| `Failed` / `Evicted` | Pod status | Kubelet removed the pod under node memory or disk pressure | Requests too low for real usage, or node genuinely over-full |
+
+Exit code 137 means the process received `SIGKILL` (128 + 9). Exit code 143 means it exited after `SIGTERM` (128 + 15), which is normal during a rollout or a probe-triggered restart where the app shuts down gracefully.
 
 ### 8.11 What's the difference between a liveness probe, a readiness probe, and a startup probe — and what happens if you get one wrong?
 
@@ -313,11 +447,76 @@ Being able to name which log/describe output narrows which of these it is — ra
 
 A good interview answer explicitly calls out the readiness-vs-liveness distinction as the one engineers get backwards most often, since pointing liveness at a dependency check is a very real production incident shape, not a theoretical trap.
 
+#### Probe timeline for a Spring Boot pod
+
+```mermaid
+flowchart LR
+    A["Pod scheduled"] --> B["Image pulled,<br/>container created"]
+    B --> C["JVM and Spring<br/>context starting"]
+    C --> D{"Startup probe<br/>passes?"}
+    D -->|"not yet, budget left"| D
+    D -->|"failureThreshold x periodSeconds<br/>exhausted"| K["Container killed<br/>and restarted"]
+    D -->|"yes"| E["Liveness and readiness<br/>start running in parallel"]
+    E --> F{"Readiness"}
+    F -->|"pass"| G["Added to Service endpoints:<br/>receives traffic"]
+    F -->|"fail"| H["Removed from endpoints:<br/>NOT restarted"]
+    E --> I{"Liveness"}
+    I -->|"fails failureThreshold times"| K
+    K -->|"keeps happening"| CL["CrashLoopBackOff:<br/>restart delay grows"]
+```
+
+**What Spring Boot actually gives you:** with the Actuator health-probe support enabled (it's enabled automatically when Boot detects Kubernetes, or via `management.endpoint.health.probes.enabled=true`), Boot exposes `/actuator/health/liveness` and `/actuator/health/readiness`. There is no built-in `/actuator/health/startup` group. A common pattern is to point the startup probe at the liveness endpoint with a larger failure budget:
+
+```yaml
+startupProbe:
+  httpGet: { path: /actuator/health/liveness, port: 8080 }
+  periodSeconds: 10
+  failureThreshold: 30   # up to ~300s to boot before liveness rules apply
+livenessProbe:
+  httpGet: { path: /actuator/health/liveness, port: 8080 }
+  periodSeconds: 10
+  failureThreshold: 3
+readinessProbe:
+  httpGet: { path: /actuator/health/readiness, port: 8080 }
+  periodSeconds: 5
+```
+
+The numbers are an example to tune from measured boot time and GC behavior, not recommended defaults.
+
+**Should readiness check the database?** Usually not a shared one. If every pod's readiness checks the same database and that database blips, every pod leaves the Service at once. A partial degradation, where some requests could still succeed or return a clear error, becomes a total outage with no endpoints. Readiness is for conditions where *this pod* shouldn't get traffic but *another pod* could serve it: still warming up, draining during shutdown, or a pod-local resource that's unhealthy. Handle a shared dependency outage with timeouts, circuit breakers and meaningful errors instead.
+
 ### 8.12 What actually happens when you set resource `requests` and `limits` on a pod, and why does getting `requests` wrong hurt more than getting `limits` wrong?
 
 `requests` is what the scheduler uses to **place** the pod — it finds a node with that much CPU/memory still unallocated and reserves it, regardless of actual usage. `limits` is enforced at runtime by cgroups — CPU gets throttled past the limit (slower, not killed), memory past the limit gets the process `OOMKilled` (hard-killed, not throttled — there's no "slow down" option for memory).
 
-Under-requesting is the subtler failure: if requests are set far below real usage "to fit more pods per node," the scheduler happily overcommits the node, and under real load every pod on that node is fighting for the same physical CPU/memory the node doesn't actually have free — a noisy-neighbor problem the scheduler had no way to see coming, because it only ever looked at `requests`. This is also why a `QoS: Guaranteed` pod (requests == limits) is the most protected class during node pressure/eviction, `Burstable` (requests < limits) is next, and `BestEffort` (no requests/limits set at all) is evicted first.
+Under-requesting is the subtler failure: if requests are set far below real usage "to fit more pods per node," the scheduler happily overcommits the node, and under real load every pod on that node is fighting for the same physical CPU/memory the node doesn't actually have free — a noisy-neighbor problem the scheduler had no way to see coming, because it only ever looked at `requests`.
+
+**QoS and eviction, stated precisely:** Kubernetes assigns each pod a QoS class: `Guaranteed` (every container has requests equal to limits for CPU and memory), `Burstable` (some requests or limits set, but not Guaranteed), and `BestEffort` (nothing set). Under node memory pressure, kubelet doesn't evict strictly by class. It first looks at pods whose usage exceeds their requests, then at pod priority, then at how far usage exceeds requests. QoS correlates strongly with that order: a `BestEffort` pod's request is zero, so any usage exceeds it, while a `Guaranteed` pod can't use more memory than it requested. So "set requests close to real usage" protects a pod better than memorizing a class order.
+
+**CPU limits cause throttling, which looks like latency, not like errors.** The CPU limit is enforced as a quota per scheduling period (commonly 100 ms). A JVM runs many threads at once: request threads, GC threads and JIT compiler threads. They can use the whole quota early in the period, and then *every* thread is paused until the next period. Average CPU can look modest while p99 latency spikes. Check the `container_cpu_cfs_throttled_periods_total` metric. Some teams set a CPU request but no CPU limit on latency-sensitive services; the trade-off is that a misbehaving pod can then use spare node CPU at its neighbors' expense.
+
+**JVM memory is more than heap.** The container memory limit must cover the whole process:
+
+| JVM memory area | Grows with | Typical knob or check |
+|---|---|---|
+| Heap | Live objects, caches | `-Xmx` or `-XX:MaxRAMPercentage` |
+| Metaspace | Number of loaded classes (Spring, proxies, libraries) | `-XX:MaxMetaspaceSize` |
+| Thread stacks | Thread count × stack size | Thread-pool sizes, `-Xss` |
+| Code cache | JIT-compiled code | `-XX:ReservedCodeCacheSize` |
+| Direct / native buffers | Netty, NIO, compression, TLS | `-XX:MaxDirectMemorySize` |
+| GC data structures | Heap size and collector choice | Collector choice |
+
+Prefer `MaxRAMPercentage` over a hard-coded `-Xmx`, so the heap follows the container limit when someone changes the limit. There is no universal correct percentage: a service with hundreds of threads or heavy Netty use needs more non-heap headroom. Measure with Native Memory Tracking (`-XX:NativeMemoryTracking=summary`, then `jcmd <pid> VM.native_memory summary`) under realistic load.
+
+**Three different "out of memory" failures — interviewers check whether you conflate them:**
+
+| Failure | Who acts | What you see | Does the app get to clean up? |
+|---|---|---|---|
+| `java.lang.OutOfMemoryError` | The JVM, inside the process | Stack trace in the logs; the container may keep running in a broken state | It's an exception, but the app may be too broken to recover. Use `-XX:+ExitOnOutOfMemoryError` so Kubernetes restarts a clean instance |
+| `OOMKilled` | Kernel cgroup OOM killer, at the **container** limit | Last State `OOMKilled`, exit code 137; same pod, container restarted | No: `SIGKILL`, no shutdown hooks |
+| Eviction | Kubelet, under **node** pressure | Pod `Failed` with reason `Evicted`; ReplicaSet creates a replacement, often on another node | Depends on the eviction threshold; hard-threshold evictions don't wait for the normal grace period |
+
+*Interviewer follow-up: "Heap usage in your dashboard is only 60% of the limit, but the pod keeps getting `OOMKilled` — how?"* The dashboard shows heap; the kernel counts the whole process. Metaspace, thread stacks, direct buffers and the code cache push total memory over the container limit. Fix the heap-to-limit ratio or the non-heap growth, rather than only raising `-Xmx`, which makes it worse.
 
 ### 8.13 What's a PodDisruptionBudget (PDB), and why does an app team need to own one even though cluster upgrades are Azure's job?
 

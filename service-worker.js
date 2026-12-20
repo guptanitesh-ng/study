@@ -13,7 +13,8 @@ const APP_SHELL = [
   "icons/icon-192.png",
   "icons/icon-512.png",
   "vendor/marked.min.js",
-  "vendor/purify.min.js"
+  "vendor/purify.min.js",
+  "vendor/mermaid.min.js"
 ];
 
 self.addEventListener("install", event => {

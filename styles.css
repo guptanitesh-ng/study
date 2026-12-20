@@ -324,6 +324,32 @@ button {
   line-height: 1.55;
 }
 
+.markdown-body .mermaid-diagram {
+  overflow-x: auto;
+  margin: 1rem 0;
+  border: 1px solid var(--border);
+  border-radius: 0.6rem;
+  padding: 0.75rem;
+  text-align: center;
+}
+
+.markdown-body .mermaid-diagram svg {
+  max-width: 100%;
+  height: auto;
+}
+
+/* Phones: keep diagram text readable and scroll sideways instead of shrinking to fit. */
+@media (max-width: 760px) {
+  .markdown-body .mermaid-diagram {
+    text-align: left;
+  }
+
+  .markdown-body .mermaid-diagram svg {
+    max-width: none;
+    width: min(var(--diagram-width, 100%), 760px);
+  }
+}
+
 .markdown-body blockquote {
   margin-left: 0;
   border-left: 4px solid var(--accent);

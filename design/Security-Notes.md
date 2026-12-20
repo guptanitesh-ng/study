@@ -40,7 +40,7 @@ sequenceDiagram
     User->>Browser: Enter application credentials
     Browser->>Backend: Submit login over HTTPS with required CSRF proof
     Backend->>Users: Look up account and verify password hash
-    Backend->>Sessions: Establish authenticated session; rotate session ID
+    Backend->>Sessions: Establish authenticated session#59; rotate session ID
     Backend-->>Browser: Set protected session cookie
     Browser->>Backend: Next request with cookie, possibly to another pod
     Backend->>Sessions: Restore identity from session ID
@@ -85,12 +85,12 @@ sequenceDiagram
     Browser->>Backend: Start external login
     Backend->>Backend: Save login correlation and PKCE verifier
     Backend-->>Browser: Redirect to trusted provider
-    User->>IdP: Sign in; complete MFA if required
+    User->>IdP: Sign in#59; complete MFA if required
     IdP-->>Browser: Redirect with authorization code and state
     Browser->>Backend: Callback
     Backend->>IdP: Redeem code with verifier and configured client authentication
-    IdP-->>Backend: ID token and access token; refresh token if issued
-    Backend->>Backend: Validate login evidence; map identity; create session
+    IdP-->>Backend: ID token and access token#59; refresh token if issued
+    Backend->>Backend: Validate login evidence#59; map identity#59; create session
     Backend-->>Browser: Application session cookie
     Browser->>Backend: Later request with cookie
     Backend->>API: Access token if downstream access is needed
@@ -211,7 +211,7 @@ sequenceDiagram
         Keys-->>API: Public signing keys
     end
     API->>API: Verify signature, issuer, audience and time
-    API->>API: Map permissions; enforce resource policy
+    API->>API: Map permissions#59; enforce resource policy
     API-->>SPA: Response
 ```
 
@@ -266,7 +266,7 @@ sequenceDiagram
     participant Worker
     participant IdP as Authorization server
     participant API as Order API
-    Worker->>IdP: Authenticate workload; request application access to API
+    Worker->>IdP: Authenticate workload#59; request application access to API
     IdP-->>Worker: Access token for intended API
     Worker->>Worker: Cache token until renewal is needed
     Worker->>API: Authorization header with bearer access token
@@ -953,7 +953,7 @@ sequenceDiagram
     User->>App: Submit token and new password
     App->>Store: Atomically validate/consume token with password update
     App->>App: Apply session policy and send account notification
-    App-->>User: Reset completed; reused token is rejected
+    App-->>User: Reset completed#59; reused token is rejected
 ```
 
 **Why it happens:** whoever holds a valid reset token may be able to change the password. Long-lived, reusable, predictable or leaked tokens undermine the original password protection.

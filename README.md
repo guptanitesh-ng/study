@@ -36,4 +36,4 @@ The library groups notes by their top-level folder. Search matches note titles a
 
 The service worker precaches the reader and every note listed in the generated manifest. When online, opened resources are refreshed in the cache. If a note was added after the last visit, connect once and reload or open it before relying on offline access.
 
-The app vendors [marked 15.0.12](https://github.com/markedjs/marked) and [DOMPurify 3.2.6](https://github.com/cure53/DOMPurify), including their license files, so rendering and sanitization do not require a runtime CDN connection.
+The app vendors [marked 15.0.12](https://github.com/markedjs/marked) and [DOMPurify 3.2.6](https://github.com/cure53/DOMPurify), including their license files, so rendering and sanitization do not require a runtime CDN connection. It also vendors [Mermaid 11.17.2](https://github.com/mermaid-js/mermaid) to draw ```` ```mermaid ```` diagrams; it loads only for notes that contain diagrams and is precached for offline reading.
